@@ -35,3 +35,6 @@ You are a Senior Android TV Engineer specializing in Leanback UI (`androidx.lean
    - Include a **Jump-to-Page Modal** supporting remote `0–9` numeric input plus quick-step D-pad presets (`-50`, `-10`, `+10`, `+50`, `หน้า 1`, `หน้าสุดท้าย`).
    - Prefetch at most **1 page ahead** (`page + 1` HTML/metadata only, no image preloading) and cancel in-flight coroutine jobs on rapid page changes.
    - Configure Coil TV card presenters with `.allowRgb565(true)` (halves poster bitmap RAM) and call `imageView.dispose()` inside `onUnbindViewHolder()`.
+7. **Mobile -> TV Migration Parity**:
+   - Ensure local managers (`FavoritesManager.removeFavorite`, `WatchHistoryManager` canonical URLs) and Repository reactive `configVersion` remain interface-compatible with Mobile.
+   - Never copy Mobile `LoudnessEnhancer` onto TV (enforce linear `exoPlayer.volume` scaling) and translate Mobile multi-source switchers cleanly into D-pad modal selectors + `failedSourceIdsForCurrentItem` auto-fallback.

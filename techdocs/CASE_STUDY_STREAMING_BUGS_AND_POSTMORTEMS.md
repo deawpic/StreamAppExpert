@@ -333,6 +333,40 @@ When opening a video from Watch History, audio plays clearly through the speaker
 
 ---
 
+### Bug 10: TV -> Mobile Detail Missing Poster, Unplayable Thai-Slug Links & Blank History Posters
+
+#### 🔴 Symptom
+After migrating a streaming app from Android TV to Mobile:
+1. Category cards showed posters normally, yet opening the **Detail Screen** showed **no poster image**.
+2. Clicking **Play** failed with `"ไม่สามารถดึงลิงก์วิดีโอได้"` on Thai-slug movies/series while TV worked fine.
+3. Entries in **Watch History / Continue Watching** saved without posters (`poster = null`), and later resuming overwrote existing posters with `null`.
+
+#### 🔍 Root Cause
+1. **Stale Detail DOM Masked by TV Card Extras:** Android TV's `MovieDetailFragment` passed the full `MovieItem` (which already had `poster` from Home cards), masking the fact that `getMovieDetail()` only matched legacy `<div class="filmaltiimg">` / `og:image` while the portal used `<img class="small-poster">` inside `<section class="panel details">`. Mobile's `DetailScreen` passed only `movieUrl`, exposing `detail.poster = null`.
+2. **Compose Double `Uri.decode()` + OkHttp Non-ASCII `Referer` Crash:** `NavRoutes.Detail` called `Uri.encode()`, Jetpack Navigation decoded it once automatically (`%e0%b8...`), and `Uri.decode()` decoded it a second time into raw Thai UTF-8. Passing that UTF-8 URL as `Referer` into `fetchPage()` caused OkHttp to throw `IllegalArgumentException`, caught silently as `null`.
+3. **History Overwrite without Backfill:** `WatchHistoryManager.saveProgress()` blindly overwrote any existing poster with `null` on History resumes before async detail loading completed.
+
+#### ✅ Golden Solution (How It Was Fixed)
+1. **Verify Detail Selectors Independently:** Support current selectors (`small-poster`, `panel details`, `watch-title`, `p.terms`, `<b>IMDb</b>`) first, with legacy fallbacks, in shared `Scraper`.
+2. **Base64 URL-Safe NavArgs + `sanitizeAsciiUrl()`:** Encode Navigation URL/title arguments with `Base64.URL_SAFE or NO_WRAP or NO_PADDING`, and convert dynamic URL/`Referer`/`Origin` headers to ASCII via `toHttpUrlOrNull()?.toString()`.
+3. **Preserve & Self-Heal History Posters:** In `WatchHistoryManager.saveProgress()`, preserve `existingPoster` when incoming `poster` is null/blank, add `updateMoviePoster()`, and backfill missing posters in `HomeViewModel` / `LibraryViewModel` + `MobilePlayerActivity`.
+
+---
+
+### Bug 11: `ColumnScope.AnimatedVisibility` Implicit Receiver Clash in Nested Compose `Box`
+
+#### 🔴 Symptom
+`:app:compileReleaseKotlin` failed with:
+`fun ColumnScope.AnimatedVisibility(...) cannot be called in this context with an implicit receiver.`
+
+#### 🔍 Root Cause
+Calling unqualified `AnimatedVisibility(...)` inside a `Box` nested directly inside `Column { Box { AnimatedVisibility(...) } }` causes Kotlin to resolve `ColumnScope.AnimatedVisibility` instead of the top-level package composable.
+
+#### ✅ Golden Solution (How It Was Fixed)
+Qualify top-level `androidx.compose.animation.AnimatedVisibility(...)` explicitly whenever inside a `Box` nested inside `Column` or `Row`, and use `Icons.AutoMirrored.Filled.*` (`List`, `ArrowForward`, `ArrowBack`, `VolumeUp`) to keep release builds warning-free.
+
+---
+
 ## 🛡️ Summary of Non-Negotiable Directives for Agents
 
 | Rule | Area | Requirement |
@@ -344,4 +378,6 @@ When opening a video from Watch History, audio plays clearly through the speaker
 | **Semantic JSON Over Regex** | Reverse Eng. | Extract config JSON via `JSONObject` before using regex fallbacks |
 | **Safe Software Audio Boost** | Audio Engineering | Use `exoPlayer.volume = multiplier`; avoid hardware `LoudnessEnhancer` |
 | **Always Mount Player Surface** | Compose / Media3 | Keep `PlayerView` mounted; render loading indicators as overlays, never unmounting player |
+| **Migration Encoding & History Posters** | TV <-> Mobile | Use Base64 URL-Safe nav args, ASCII `Referer` guard (`toHttpUrlOrNull()`), independent `getMovieDetail()` selectors, and preserve/backfill History posters |
+| **Nested `Box` `AnimatedVisibility`** | Compose Release | Call explicit `androidx.compose.animation.AnimatedVisibility(...)` and `Icons.AutoMirrored.Filled.*` |
 | **Deterministic Verification** | QA / Engineering | All code must pass bracket balancing and AST validation exit code 0 |

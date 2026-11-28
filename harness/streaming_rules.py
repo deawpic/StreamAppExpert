@@ -18,6 +18,14 @@ Encapsulates real-world empirical streaming bug fixes, anti-patterns, and archit
 15. SCRAPER_SHARED_DOH_CLIENT: Warns if a Scraper creates an isolated OkHttpClient without .dns(...) instead of using shared DoH NetworkClientProvider.
 16. TV_UNBOUNDED_CACHE_RISK: Warns if a TV Scraper caches pages in an unbounded ConcurrentHashMap instead of bounded LruCache.
 17. TV_COIL_LOW_RAM_GUARD: Warns if a TV Leanback CardPresenter loads images with Coil without allowRgb565(true) or dispose() on unbind.
+18. EXO_ISOLATED_OKHTTP_CLIENT: Warns if a Player Activity/Fragment instantiates an isolated OkHttpClient instead of NetworkClientProvider.streamClient.
+19. MOBILE_NAVBAR_HARDCODED_HEIGHT: Warns if Mobile Compose NavigationBar hardcodes .height(...) which clips labels under SDK 36 Edge-to-Edge insets.
+20. MOBILE_PLAYER_SINGLE_TASK_NEW_INTENT: Warns if Mobile Player Activity lacks onNewIntent override for singleTask episode/history relaunches.
+21. PROGUARD_STRAY_LEANBACK_IN_MOBILE: Flags stray androidx.leanback or stale .tv. package keep rules left inside a mobile proguard-rules.pro after migration.
+22. COMPOSE_NESTED_ANIMATED_VISIBILITY: Flags unqualified AnimatedVisibility() inside a Box nested under Column/Row (causes ColumnScope receiver compile error).
+23. COMPOSE_DEPRECATED_FILLED_ICONS: Warns on deprecated Icons.Filled.{List, ArrowBack, ArrowForward, VolumeUp} instead of Icons.AutoMirrored.Filled.*.
+24. COMPOSE_NAV_DOUBLE_URI_DECODE: Warns when Navigation Compose arguments use Uri.decode() (double-decodes %e0%b8... slugs into raw UTF-8).
+25. OKHTTP_RAW_REFERER_HEADER: Warns if a Scraper sets dynamic Referer/Origin headers without ASCII percent-encoding normalization (toHttpUrlOrNull).
 """
 
 from __future__ import annotations
@@ -66,6 +74,10 @@ class StreamingRulesEngine:
         # Gradle build scripts
         if ext == ".kts" or "gradle" in file_path.name.lower():
             violations.extend(self._check_gradle_streaming_rules(rel_path, content, lines))
+
+        # ProGuard rules
+        if ext == ".pro" or "proguard" in file_path.name.lower():
+            violations.extend(self._check_proguard_streaming_rules(rel_path, str(file_path), content, lines))
 
         return violations
 
@@ -320,6 +332,227 @@ class StreamingRulesEngine:
                         recommendation="Enable allowRgb565(true) to halve poster bitmap RAM and call imageView.dispose() in onUnbindViewHolder().",
                     )
                 )
+
+        # Rule 15: EXO_ISOLATED_OKHTTP_CLIENT
+        # Player components must share NetworkClientProvider.streamClient (DoH DNS + HlsFakeImageInterceptor)
+        rel_lower = rel_path.lower()
+        is_player_file = (
+            ("player" in rel_lower or "playback" in rel_lower)
+            and "network" not in rel_lower
+            and "data/local" not in rel_lower.replace("\\", "/")
+        )
+        if is_player_file and (
+            "OkHttpClient.Builder()" in content or "OkHttpClient()" in content
+        ):
+            for idx, line in enumerate(lines, 1):
+                s = line.strip()
+                if (
+                    ("OkHttpClient.Builder()" in line or "OkHttpClient()" in line)
+                    and not s.startswith("//")
+                    and "NetworkClientProvider" not in line
+                ):
+                    violations.append(
+                        StreamingRuleViolation(
+                            rule_id="EXO_ISOLATED_OKHTTP_CLIENT",
+                            rule_name="Isolated OkHttpClient in Player",
+                            severity="WARNING",
+                            file_path=rel_path,
+                            line_number=idx,
+                            message="Player constructs a standalone OkHttpClient instead of using NetworkClientProvider.streamClient, bypassing DoH DNS (1.1.1.1 / 8.8.8.8).",
+                            recommendation="Replace standalone OkHttpClient with shared NetworkClientProvider.streamClient.",
+                        )
+                    )
+
+        # Rule 16: MOBILE_NAVBAR_HARDCODED_HEIGHT
+        # Hardcoded .height() on Material 3 NavigationBar breaks Target SDK 36 Edge-to-Edge insets
+        if is_mobile and "NavigationBar(" in content:
+            for idx, line in enumerate(lines, 1):
+                if "NavigationBar(" in line and not line.strip().startswith("//"):
+                    block = " ".join(lines[idx - 1 : min(idx + 8, len(lines))])
+                    if re.search(r"\.height\s*\(", block):
+                        violations.append(
+                            StreamingRuleViolation(
+                                rule_id="MOBILE_NAVBAR_HARDCODED_HEIGHT",
+                                rule_name="Hardcoded NavigationBar Height (SDK 36 Edge-to-Edge)",
+                                severity="WARNING",
+                                file_path=rel_path,
+                                line_number=idx,
+                                message="Hardcoding .height(...) on Material 3 NavigationBar breaks Edge-to-Edge navigationBar insets on Target SDK 36.",
+                                recommendation="Omit fixed .height(...) on NavigationBar and let NavigationBarDefaults.windowInsets handle system bar height.",
+                            )
+                        )
+                    break
+
+        # Rule 17: MOBILE_PLAYER_SINGLE_TASK_NEW_INTENT
+        # Mobile player activities using singleTask / Intent extras must override onNewIntent
+        if (
+            is_mobile
+            and "Activity" in content
+            and "ExoPlayer" in content
+            and ("getStringExtra(" in content or "getSerializableCompat" in content)
+            and "override fun onNewIntent(" not in content
+        ):
+            violations.append(
+                StreamingRuleViolation(
+                    rule_id="MOBILE_PLAYER_SINGLE_TASK_NEW_INTENT",
+                    rule_name="Missing onNewIntent in Mobile Player Activity",
+                    severity="WARNING",
+                    file_path=rel_path,
+                    line_number=None,
+                    message="Mobile player Activity reads Intent extras for playback without overriding onNewIntent(intent), which breaks singleTask relaunches.",
+                    recommendation="Override onNewIntent(intent), call setIntent(intent), and re-handle playback payload cleanly.",
+                )
+            )
+
+        # Rule 18: COMPOSE_NESTED_ANIMATED_VISIBILITY
+        # Calling unqualified AnimatedVisibility inside Box nested in Column/Row fails release Kotlin compilation
+        if "AnimatedVisibility(" in content and (
+            re.search(r"(?<![.\w])(?:Column|Row)\s*[\(\{]", content)
+        ) and re.search(r"(?<![.\w])Box\s*[\(\{]", content):
+            ui_stack: List[Tuple[str, int]] = []
+            brace_depth = 0
+            paren_depth = 0
+            pending_ui: Optional[Tuple[str, int]] = None
+            for idx, line in enumerate(lines, 1):
+                stripped = line.strip()
+                if stripped.startswith("//") or stripped.startswith("import "):
+                    continue
+                if (
+                    ui_stack
+                    and ui_stack[-1][0] == "Box"
+                    and any(k in ("Column", "Row") for k, _ in ui_stack[:-1])
+                    and re.search(r"(?<![.\w])AnimatedVisibility\s*\(", stripped)
+                ):
+                    violations.append(
+                        StreamingRuleViolation(
+                            rule_id="COMPOSE_NESTED_ANIMATED_VISIBILITY",
+                            rule_name="ColumnScope/RowScope AnimatedVisibility Receiver Clash",
+                            severity="ERROR",
+                            file_path=rel_path,
+                            line_number=idx,
+                            message="Unqualified AnimatedVisibility() inside a Box nested under Column/Row triggers 'cannot be called with an implicit receiver' in compileReleaseKotlin.",
+                            recommendation="Qualify explicitly with androidx.compose.animation.AnimatedVisibility(...) or extract the Box content into its own @Composable.",
+                        )
+                    )
+                for m_tok in re.finditer(r"(?<![.\w])(Column|Row|Box)\s*(?=\(|\{)|([\(\)\{\}])", line):
+                    kw = m_tok.group(1)
+                    ch = m_tok.group(2)
+                    if kw:
+                        pending_ui = (kw, paren_depth)
+                    elif ch == "(":
+                        paren_depth += 1
+                    elif ch == ")":
+                        paren_depth = max(0, paren_depth - 1)
+                    elif ch == "{":
+                        brace_depth += 1
+                        if pending_ui is not None and paren_depth == pending_ui[1]:
+                            ui_stack.append((pending_ui[0], brace_depth))
+                            pending_ui = None
+                    elif ch == "}":
+                        while ui_stack and ui_stack[-1][1] >= brace_depth:
+                            ui_stack.pop()
+                        brace_depth = max(0, brace_depth - 1)
+
+        # Rule 19: COMPOSE_DEPRECATED_FILLED_ICONS
+        if "Icons." in content:
+            for idx, line in enumerate(lines, 1):
+                s = line.strip()
+                if s.startswith("//"):
+                    continue
+                m = re.search(r"\bIcons\.(?:Filled|Outlined)\.(List|ArrowBack|ArrowForward|VolumeUp)\b", line)
+                if m:
+                    icon_name = m.group(1)
+                    violations.append(
+                        StreamingRuleViolation(
+                            rule_id="COMPOSE_DEPRECATED_FILLED_ICONS",
+                            rule_name="Deprecated Material Icon Variant",
+                            severity="WARNING",
+                            file_path=rel_path,
+                            line_number=idx,
+                            message=f"'{m.group(0)}' is deprecated in Compose Material Icons.",
+                            recommendation=f"Use Icons.AutoMirrored.Filled.{icon_name} instead.",
+                        )
+                    )
+
+        # Rule 20: COMPOSE_NAV_DOUBLE_URI_DECODE
+        if is_mobile and "Uri.decode(" in content and "arguments?.getString(" in content:
+            for idx, line in enumerate(lines, 1):
+                if "Uri.decode(" in line and not line.strip().startswith("//"):
+                    window_txt = " ".join(lines[max(0, idx - 2) : min(len(lines), idx + 2)])
+                    if "arguments?.getString(" in window_txt:
+                        violations.append(
+                            StreamingRuleViolation(
+                                rule_id="COMPOSE_NAV_DOUBLE_URI_DECODE",
+                                rule_name="Compose Navigation Double Uri.decode Risk",
+                                severity="WARNING",
+                                file_path=rel_path,
+                                line_number=idx,
+                                message="Navigation Compose already URI-decodes arguments once; calling Uri.decode() again turns '%e0%b8...' slugs into raw UTF-8 that break OkHttp headers.",
+                                recommendation="Encode route URL/title args using Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING instead of Uri.encode/Uri.decode.",
+                            )
+                        )
+
+        # Rule 21: OKHTTP_RAW_REFERER_HEADER
+        if (
+            "scraper" in rel_lower
+            and '.header("Referer"' in content
+            and "toHttpUrlOrNull" not in content
+            and "sanitizeAscii" not in content
+        ):
+            violations.append(
+                StreamingRuleViolation(
+                    rule_id="OKHTTP_RAW_REFERER_HEADER",
+                    rule_name="Unsanitized Referer Header in Scraper",
+                    severity="WARNING",
+                    file_path=rel_path,
+                    line_number=None,
+                    message="Scraper passes URLs into OkHttp .header(\"Referer\", ...) without ASCII normalization; raw non-ASCII slugs crash OkHttp header validation.",
+                    recommendation="Normalize dynamic URLs with toHttpUrlOrNull()?.toString() before setting Request URL, Referer, or Origin headers.",
+                )
+            )
+
+        return violations
+
+    def _check_proguard_streaming_rules(
+        self, rel_path: str, abs_path: str, content: str, lines: List[str]
+    ) -> List[StreamingRuleViolation]:
+        violations: List[StreamingRuleViolation] = []
+        path_norm = abs_path.replace("\\", "/").lower()
+        is_mobile = (
+            "/mobile/" in path_norm
+            or "android-mobile" in path_norm
+            or ".mobile." in content.lower()
+        )
+
+        if is_mobile:
+            for idx, line in enumerate(lines, 1):
+                s = line.strip()
+                if not s or s.startswith("#"):
+                    continue
+                if "androidx.leanback" in s:
+                    violations.append(
+                        StreamingRuleViolation(
+                            rule_id="PROGUARD_STRAY_LEANBACK_IN_MOBILE",
+                            rule_name="Stray Leanback Keep Rule in Mobile ProGuard",
+                            severity="ERROR",
+                            file_path=rel_path,
+                            line_number=idx,
+                            message="Found 'androidx.leanback' rule inside mobile proguard-rules.pro left over from TV migration.",
+                            recommendation="Remove Leanback keep rules from mobile proguard-rules.pro.",
+                        )
+                    )
+                elif ".tv." in s and "-keep" in s:
+                    violations.append(
+                        StreamingRuleViolation(
+                            rule_id="PROGUARD_STRAY_LEANBACK_IN_MOBILE",
+                            rule_name="Stale TV Package Keep Rule in Mobile ProGuard",
+                            severity="WARNING",
+                            file_path=rel_path,
+                            line_number=idx,
+                            message="Found stale '.tv.' package keep rule inside mobile proguard-rules.pro.",
+                            recommendation="Update ProGuard model keep package from '.tv.' to '.mobile.' after TV -> Mobile migration.",
+                        )
+                    )
 
         return violations
 

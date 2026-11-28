@@ -44,5 +44,6 @@ for (match in matches) {
 
 1. **User-Agent & Client Hints**: Always supply authentic desktop Chrome or Android mobile User-Agent with matching `Sec-Ch-Ua` headers.
 2. **Persistent CookieJar**: Save cookies from initial homepage loads to ensure subsequent AJAX calls (`admin-ajax.php`) carry valid session tokens.
-3. **Strict Referer & Origin**: Gateway AJAX requests must always pass the portal base URL as `Referer` and `X-Requested-With: XMLHttpRequest`.
+3. **Strict Referer & Origin (ASCII Header Guard)**: Gateway AJAX/ticket requests must always pass the portal base or post URL as `Referer`. ALWAYS normalize `url`, `Referer`, and `Origin` through `toHttpUrlOrNull()?.toString()` before calling OkHttp `.header(...)` — non-ASCII UTF-8 characters (e.g., decoded Thai URL slugs) throw `IllegalArgumentException` inside OkHttp header validation and fail stream resolution silently.
 4. **Anti-Block DoH DNS & Configurable Base URL**: Build scrapers on a shared DoH-enabled `OkHttpClient` (`1.1.1.1` / `8.8.8.8` with raw IP bootstrap) and expose `updateBaseUrl(newBaseUrl)` with cache eviction so users can switch mirror domains at runtime.
+5. **Independent Detail Verification**: Verify `getMovieDetail()` extracts `poster`, `title`, `categories`, and `rating` cleanly from live detail HTML (supporting modern theme selectors such as `<img class="small-poster">`, `<section class="panel details">`, `<p class="terms">` alongside legacy `filmaltiimg`/`og:image` fallbacks) so URL-only detail screens and Watch History never get `poster = null`.

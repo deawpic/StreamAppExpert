@@ -131,3 +131,10 @@ fun VideoPlayerSurface(
          onExitFullscreen()
      }
      ```
+6. **`AnimatedVisibility` Inside Nested `Box` (`ColumnScope`/`RowScope` Clash)**:
+   - Never call unqualified `AnimatedVisibility(...)` inside a `Box` that lives inside a `Column` or `Row`; Kotlin will resolve `ColumnScope.AnimatedVisibility` instead of the top-level overload and fail `compileReleaseKotlin`.
+   - Always call `androidx.compose.animation.AnimatedVisibility(...)` explicitly inside nested `Box` containers.
+7. **AutoMirrored Material Icons (No Deprecation Warnings)**:
+   - Use `Icons.AutoMirrored.Filled.List`, `Icons.AutoMirrored.Filled.ArrowForward`, `Icons.AutoMirrored.Filled.ArrowBack`, and `Icons.AutoMirrored.Filled.VolumeUp` instead of deprecated `Icons.Filled.*`.
+8. **Safe Navigation Route Arguments (`Base64.URL_SAFE`)**:
+   - Jetpack Navigation already URI-decodes `{arg}` once. Never call `Uri.decode()` again on retrieved URL/title arguments, or pass raw URLs containing `/` / `?` / `%e0%b8...`. Use `Base64.encodeToString(..., Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)`.

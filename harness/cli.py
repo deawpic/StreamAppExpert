@@ -231,18 +231,22 @@ def main() -> None:
         target_files = args.files
 
         if not target_files:
-            # If no files specified, search git status or search all .kt / .kts files
+            # If no files specified, search git status or search all .kt / .kts / .pro files
             cmd = ["git", "status", "--porcelain"]
             try:
                 res = subprocess.run(cmd, capture_output=True, text=True, check=False)
                 git_files = [line[3:].strip() for line in res.stdout.splitlines() if line.strip()]
-                target_files = [f for f in git_files if f.endswith((".kt", ".kts", ".java", ".xml"))]
+                target_files = [f for f in git_files if f.endswith((".kt", ".kts", ".java", ".xml", ".pro"))]
             except Exception:
                 target_files = []
 
         if not target_files:
-            # Fallback: scan current directory recursively for kotlin files
-            target_files = [str(p) for p in Path(".").rglob("*.kt")] + [str(p) for p in Path(".").rglob("*.kts")]
+            # Fallback: scan current directory recursively for kotlin, gradle, and proguard files
+            target_files = (
+                [str(p) for p in Path(".").rglob("*.kt")]
+                + [str(p) for p in Path(".").rglob("*.kts")]
+                + [str(p) for p in Path(".").rglob("*.pro")]
+            )
 
         print(f"🔍 Scanning {len(target_files)} file(s) for streaming domain anti-patterns...")
         violations = engine.run_all_checks(target_files)

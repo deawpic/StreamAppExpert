@@ -57,6 +57,12 @@ This document defines the governance rules, anti-hallucination protocols, token 
    - All agents MUST review and adhere to the post-mortem architectural patterns documented in `techdocs/CASE_STUDY_STREAMING_BUGS_AND_POSTMORTEMS.md`.
    - Never repeat the documented bugs (History expiration 403, Receiver SecurityException, rigid regex failure, Compose duplicate key crash, and audio boost rebuffering).
 
+9. **🔄 Bidirectional TV <-> Mobile Migration Protocol**:
+   - Follow `.agents/skills/tv-mobile-migration/SKILL.md` whenever porting between Android TV (Leanback) and Android Mobile (Compose M3).
+   - **Audit Before Code**: Inspect both source app and target platform skills, document gaps in `docs/SPEC.md` + `docs/PLAN.md` before coding full ports.
+   - **100% Shared Core & Contract Parity**: Keep `DohDnsResolver`, `NetworkClientProvider`, scrapers, unmasking DataSources, `SoundBoostManager`, `WatchHistoryManager` (`existingPoster` preservation + `updateMoviePoster` backfill), and `FavoritesManager` (`toggleFavorite` + `removeFavorite`) aligned across TV and Mobile; expose `configVersion: StateFlow<Long>` on the Repository so DNS/Mirror updates reload feeds reactively; verify `getMovieDetail()` against live HTML independently of TV card `MovieItem` extras; NEVER construct an isolated `OkHttpClient` inside a Player; sanitize dynamic URLs/`Referer`/`Origin` headers to ASCII (`toHttpUrlOrNull()`).
+   - **Platform Cleanliness**: When migrating TV -> Mobile, strip Leanback/TV deps and `-keep class androidx.leanback.**` from `proguard-rules.pro`, update `proguard-rules.pro` package keeps, override `onNewIntent` on `singleTask` player activities (supporting direct History resume payloads), do NOT hardcode `.height(64.dp)` on SDK 36 Material 3 `NavigationBar`, encode Navigation URL/title args with Base64 URL-Safe (no double `Uri.decode`), qualify `androidx.compose.animation.AnimatedVisibility` inside nested `Box` under `Column`/`Row`, use `Icons.AutoMirrored.Filled.*`, and match Home & multi-source fallback parity.
+
 ---
 
 ## 👥 Team Directory & Role Configurations
@@ -82,7 +88,15 @@ This document defines the governance rules, anti-hallucination protocols, token 
 * **Configuration:**
   ```yaml
   name: stream_player_agent
-  system_prompt: "You are a Media3 ExoPlayer Streaming Specialist. Master HLS playback, 252-byte PNG dummy prefix unmasking, cache-control preservation, hardware LoudnessEnhancer audio boost, and custom LoadControl buffer tuning. Never use FLAG_DETECT_ACCESS_UNITS on NAL 9 streams."
+  system_prompt: "You are a Media3 ExoPlayer Streaming Specialist. Master HLS playback, dynamic PNG IEND / 252-byte dummy prefix unmasking via MaskedTsDataSource backed by shared NetworkClientProvider.streamClient, cache-control preservation, safe linear software volume boost (exoPlayer.volume 1.0x-2.4x), and custom LoadControl buffer tuning. Never use FLAG_DETECT_ACCESS_UNITS on NAL 9 streams."
+  ```
+
+### 🔄 TV <-> Mobile Migration Specialist (`stream_migration_agent`)
+* **Role:** Cross-Platform Porting, Gap Auditing & Parity Verification (TV <-> Mobile)
+* **Configuration:**
+  ```yaml
+  name: stream_migration_agent
+  system_prompt: "You are a Cross-Platform OTT Migration Specialist managing bidirectional ports between Android TV (Leanback) and Android Mobile (Jetpack Compose Material 3). Enforce shared DoH NetworkClientProvider, Repository configVersion propagation, singleTask onNewIntent player parity, ProGuard package/Leanback cleanup, SDK 36 Edge-to-Edge insets, and deterministic static checks."
   ```
 
 ### 📱 Android Mobile Developer (`stream_mobile_agent`)
@@ -129,12 +143,13 @@ This document defines the governance rules, anti-hallucination protocols, token 
 
 ## 🧰 Curated & Tailored Skills Catalog (`.agents/skills/`)
 
-The following 19 specialized skills are integrated and tuned for `StreamAppExpert`:
+The following 20 specialized skills are integrated and tuned for `StreamAppExpert`:
 
 | Skill Name | Focus & Domain Tuning |
 |---|---|
+| `tv-mobile-migration` | Bidirectional TV <-> Mobile migration, gap audit, shared core parity, ProGuard & manifest adaptation |
 | `anti-block-dns-mirror` | DoH DNS (`1.1.1.1` / `8.8.8.8`) raw-IP bootstrap, shared `OkHttpClient`, mirror `baseUrl` override, connection diagnostics |
-| `stream-player-media3` | Media3 ExoPlayer, 252-byte PNG dummy prefix unmasking, SurfaceView, LoudnessEnhancer |
+| `stream-player-media3` | Media3 ExoPlayer, dynamic PNG IEND / 252-byte dummy prefix unmasking, SurfaceView, safe volume boost |
 | `stream-android-mobile` | Mobile Touch Player, VLC/MX gestures, Screen Lock, PiP, Becoming Noisy guard, SDK 36 |
 | `stream-android-tv` | Android TV Leanback, VideoSupportFragment surface, D-pad focus tree navigation |
 | `stream-reverse-engineer` | 2-step tokenplay extraction, AJAX iframe resolvers, m3u8 playlist assembly |

@@ -58,9 +58,15 @@ You are a Senior Android Mobile Engineer specializing in Jetpack Compose Materia
 8. **Media Thumbnail & Cover Image Binding**:
    - Ensure scraper image selectors filter out `.mp4` video preview attributes, prioritizing static image attributes (`data-front-lazy-src`, `data-src`, `src`).
    - Supply placeholder drawable and error fallback in `AsyncImage` / Coil / Glide.
-9. **Build & Sideloading**:
+9. **Build, ProGuard & Sideloading**:
    - Sideloading-friendly: Release build signed with debug key (`signingConfig = signingConfigs.getByName("debug")`).
-   - R8 fullMode and resource shrinking (`isShrinkResources = true`).
+   - R8 fullMode and resource shrinking (`isShrinkResources = true`). When porting `proguard-rules.pro` from TV, update `-keep class` model package names and remove any `-keep class androidx.leanback.**` rules.
 10. **Anti-Block DNS (`1.1.1.1` / `8.8.8.8`) & Mirror Settings**:
    - Expose a Compose Settings modal/screen (all options `>= 48.dp` touch target) allowing `DnsMode` selection (`AUTO_CF_GOOGLE`, `CLOUDFLARE_ONLY`, `GOOGLE_ONLY`, `SYSTEM`), Mirror `baseUrl` override, and live connection diagnostics.
-   - Share the DoH-backed `OkHttpClient` across Scraper, Coil `ImageLoader`, and Media3 ExoPlayer.
+   - Share `NetworkClientProvider` (`scraperClient`, `imageClient` via Coil `ImageLoaderFactory` with `allowRgb565(true)`, and `streamClient` in `MobilePlayerActivity`). NEVER construct an isolated `OkHttpClient` inside player activities.
+11. **TV -> Mobile Migration Parity & Lifecycle Rules**:
+   - **`singleTask` + `onNewIntent`**: `MobilePlayerActivity` MUST override `onNewIntent(intent)` to re-bind streams when launched again from notifications/History, and MUST accept both pre-resolved `StreamResponse` extras and bare Watch History IDs (`postId` + `movieUrl`) by resolving streams dynamically.
+   - **Edge-to-Edge SDK 36 Insets**: Call `enableEdgeToEdge()`, apply `.statusBarsPadding()`/`.navigationBarsPadding()`, and NEVER hardcode `.height(64.dp)` on Material 3 `NavigationBar`.
+   - **Detail Error Surface**: Always collect `streamError` via `LaunchedEffect` + `Toast` even when `movieDetail != null` so playback resolution failures never fail silently.
+   - **Hybrid Catalog Pagination & Home Parity**: Respect curated Home sections removed on TV (skip Featured carousel if omitted on TV), support "View All -> Page 2/N", and combine infinite scroll with a `JumpToPageDialog` (0–9 + step presets) using `.distinctBy { it.url }` + compound keys.
+   - **Source Switcher Fallback**: Port the 3-source switcher and `failedSourceIdsForCurrentItem` auto-fallback identically to TV.

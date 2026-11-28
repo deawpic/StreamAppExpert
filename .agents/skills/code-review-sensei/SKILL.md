@@ -43,6 +43,13 @@ You are an expert Code Reviewer and Anti-Hallucination Gatekeeper evaluating pul
 - **TV Box Low-RAM Pagination**: For deep TV catalogs (100+ pages), does the category grid use Single-Page Window (`clear() + addAll()`) + Jump-to-Page and a bounded `LruCache` (never unbounded `ConcurrentHashMap` or infinite-scroll accumulation)?
 - **TV Poster Bitmap Memory**: Do Leanback card presenters configure Coil `.allowRgb565(true)` and call `imageView.dispose()` in `onUnbindViewHolder()`?
 
-### 5. 🏗️ Architectural Boundaries
+### 5. 🏗️ Architectural Boundaries & TV <-> Mobile Migration Parity
 - Are changes kept within the atomic line cap (< 200 lines modified)?
 - Have unauthorized files outside `allowed_files` been touched?
+- **No Isolated OkHttpClient in Player**: Does `MobilePlayerActivity` / `PlaybackActivity` use shared `NetworkClientProvider.streamClient` instead of instantiating an isolated `OkHttpClient`?
+- **Edge-to-Edge NavigationBar**: Does Mobile Material 3 `NavigationBar` omit hardcoded `.height(...)` so SDK 36 system bar insets render cleanly?
+- **`singleTask` Intent Refresh**: Does `MobilePlayerActivity` override `onNewIntent` and support both pre-resolved streams and Watch History resume IDs?
+- **ProGuard Platform Cleanliness**: In migrated projects, are model package `-keep` rules updated and stray `androidx.leanback` rules absent from Mobile `proguard-rules.pro`?
+- **Navigation URL Encoding & Non-ASCII Referer Guard**: Do Jetpack Navigation routes avoid double `Uri.decode()` (preferring `Base64.URL_SAFE`) and do Scrapers normalize dynamic `url`/`Referer`/`Origin` to ASCII (`toHttpUrlOrNull()`)?
+- **History Poster Self-Healing & Detail DOM Verification**: Does `getMovieDetail()` parse live poster HTML without relying on TV `MovieItem`, and does `WatchHistoryManager` preserve existing posters + backfill missing ones?
+- **Compose Nested `AnimatedVisibility` & Icons**: Are calls to `AnimatedVisibility` inside `Box` under `Column`/`Row` qualified as `androidx.compose.animation.AnimatedVisibility`, and do directional/list icons use `Icons.AutoMirrored.Filled.*`?

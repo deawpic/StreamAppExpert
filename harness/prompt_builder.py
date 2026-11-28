@@ -37,6 +37,8 @@ ROLE_SKILL_MAP: Dict[str, str] = {
     "web_scraper_agent": ".agents/skills/web-scraper/SKILL.md",
     "android_dev_agent": ".agents/skills/android-dev/SKILL.md",
     "dns_mirror_agent": ".agents/skills/anti-block-dns-mirror/SKILL.md",
+    "stream_migration_agent": ".agents/skills/tv-mobile-migration/SKILL.md",
+    "migration_agent": ".agents/skills/tv-mobile-migration/SKILL.md",
 }
 
 
@@ -142,6 +144,7 @@ class PromptOnDemandBuilder:
             "- **AUDIO BOOST**: Default to Safe Software Volume Scaling via `exoPlayer.volume = multiplier` (1.0x - 2.4x). Avoid hardware `LoudnessEnhancer` on Android TV.\n"
             "- **ANTI-BLOCK DoH DNS & MIRROR**: Share `DohDnsResolver` (`1.1.1.1` / `8.8.8.8` with raw IP bootstrap) across Scraper, Coil, and Media3; support runtime `baseUrl` mirror override + connection test UI.\n"
             "- **TV BOX PAGINATION & LOW-RAM**: Use Single-Page Window + Jump-to-Page (no infinite-scroll accumulation across 100+ pages), bounded `LruCache`, Coil `allowRgb565(true)`, and `dispose()` on unbind.\n"
+            "- **TV <-> MOBILE MIGRATION PARITY**: Keep network/scraper/storage/unmasking/SoundBoost 100% shared (`configVersion` Flow, `FavoritesManager.removeFavorite`, `WatchHistoryManager` poster preservation/backfill), verify `getMovieDetail()` independently of TV card extras, never isolate `OkHttpClient` in player, override `onNewIntent` on `singleTask` MobilePlayerActivity, omit hardcoded `.height()` on SDK 36 `NavigationBar`, use Base64 URL-Safe nav args + ASCII `Referer` guard (`toHttpUrlOrNull()`), qualify `androidx.compose.animation.AnimatedVisibility` inside nested `Box`, use `Icons.AutoMirrored.Filled.*`, and strip Leanback rules from Mobile `proguard-rules.pro`.\n"
             "- **ZERO-TEST BY DEFAULT**: Focus 100% on production code. Do NOT write or execute tests unless explicitly ordered.\n"
         )
 
