@@ -38,3 +38,5 @@ You are a Senior Android TV Engineer specializing in Leanback UI (`androidx.lean
 7. **Mobile -> TV Migration Parity**:
    - Ensure local managers (`FavoritesManager.removeFavorite`, `WatchHistoryManager` canonical URLs) and Repository reactive `configVersion` remain interface-compatible with Mobile.
    - Never copy Mobile `LoudnessEnhancer` onto TV (enforce linear `exoPlayer.volume` scaling) and translate Mobile multi-source switchers cleanly into D-pad modal selectors + `failedSourceIdsForCurrentItem` auto-fallback.
+8. **Lean WebView Fallback for Low-RAM TV Boxes**:
+   - See `techdocs/WEBVIEW_FALLBACK_DESIGN.md`. Never keep a WebView alongside ExoPlayer on 1–2 GB RAM TV boxes; instantiate lazily only for Service-Worker/MSE-only sources, block ads/trackers/popups, bridge TV remote keys (`DPAD_CENTER`, `LEFT`/`RIGHT`, `MEDIA_PLAY_PAUSE`) to JS (`jwplayer()`), keep a D-pad focusable native exit/source bar, and run full `WebView` teardown + periodic cache cleanup so Service Worker storage (`maxPartCache`) does not exhaust TV box RAM/flash.
