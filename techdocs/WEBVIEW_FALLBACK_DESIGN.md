@@ -42,7 +42,6 @@ fun destroyWebViewCleanly(webView: WebView?) {
     (webView.parent as? ViewGroup)?.removeView(webView)
     webView.apply {
         onPause()
-        pauseTimers()
         stopLoading()
         loadUrl("about:blank")
         clearHistory()
@@ -51,7 +50,7 @@ fun destroyWebViewCleanly(webView: WebView?) {
     }
 }
 ```
-> **Note:** On multi-window/Activity navigation, call `onResume()`/`resumeTimers()` only while this player is active, and pause in `onStop()` unless in Picture-in-Picture.
+> **Warning (Global Timer Trap):** **NEVER call `pauseTimers()`** in `destroyWebViewCleanly()`, `onStop()`, or audio-noisy callbacks. On Android, `WebView.pauseTimers()` pauses JavaScript/ServiceWorker timers **globally across the entire app process**; if the next Activity's `onResume()` runs before Compose inflates the new `WebView`, timers remain permanently frozen until process restart. Always use per-instance `onPause()` / `onResume()`, and call `resumeTimers()` when creating/updating any new WebView.
 
 ### 3. Aggressive Network & Popup Stripping (`shouldInterceptRequest` + `onCreateWindow`)
 Reduce CPU wakeups, JS heap churn, and data waste by intercepting non-essential third-party traffic inside `WebViewClient.shouldInterceptRequest`:
@@ -101,3 +100,17 @@ webView.settings.apply {
   - `KEYCODE_DPAD_RIGHT` / `KEYCODE_MEDIA_FAST_FORWARD` → `jwplayer().seek(jwplayer().getPosition() + 10)`
   - Keep a lightweight D-pad focusable native top bar (`เปลี่ยนแหล่งเล่น`, `ปิด`) above or toggled via `KEYCODE_DPAD_UP` / `KEYCODE_MENU` so the user is never trapped inside the web focus tree.
 - **Legacy WebView Guard**: Cheap/older Android TV boxes may ship outdated System WebView lacking ServiceWorker or AV1 support; wrap fallback initialization in error handling and surface a clear Thai fallback message if WebView fails to initialize.
+
+---
+
+## 5. Production Hardening Lessons (`core.bundle.js`, First-Party SW & DoH Proxy)
+
+1. **Avoid Cross-Origin `loadDataWithBaseURL` Partitioning**:
+   - Loading `<iframe src="https://abyssplayer.com/...">` inside a `loadDataWithBaseURL("https://portal...", ...)` synthetic document puts AbyssPlayer in a cross-origin/third-party iframe where Android WebView storage partitioning can break or stall `ServiceWorker` registration (causing `core.bundle.js` to fall back to `404` `/sora/` endpoints).
+   - Instead, load a same-origin virtual HTTPS URL (e.g., `https://abyssplayer.com/__ninemov_embed__`) and serve the `<iframe>` wrapper HTML from `WebViewClient.shouldInterceptRequest`. This satisfies `top.location != self.location` while keeping the `<iframe>` **first-party same-origin** with `https://abyssplayer.com`.
+2. **DoH Proxying Across Both `WebViewClient` and `ServiceWorkerController`**:
+   - Android `WebView` and its `ServiceWorker` threads bypass `OkHttpClient` DoH (`1.1.1.1` / `8.8.8.8`) unless explicitly intercepted.
+   - Proxy `GET`/`HEAD` requests for embed/CDN hosts (`abyssplayer.com`, `sssrr.org`, `iamcdn.net`) through `NetworkClientProvider.scraperClient` inside BOTH `WebViewClient.shouldInterceptRequest` and `ServiceWorkerController.getInstance().setServiceWorkerClient(...)`, preserving HTTP `206` status codes, `Content-Range`, `cf-cache-status`, and `Access-Control-Allow-Origin: *`, while leaving virtual SW URLs (`storage.googleapis.com/mediastorage/`) untouched (`return null`). Guard `ServiceWorkerClient` ownership with `AtomicReference` (`compareAndSet(ownedTarget, null)`) so a finishing previous Activity's `onDestroy`/`onDispose` never clears a newly launched player's `ServiceWorkerClient`, and append `?v=<encodedEmbedUrl>` to the wrapper URL so consecutive plays trigger fresh navigation.
+3. **Neutralize Popup Traps in HTML Without Touching `window.open` Native Signature**:
+   - Pages using `core.bundle.js` embed inline popup arrays (`var urls = [...]`) and check `window.open(...).focus()`. When `onCreateWindow` returns `false`, `window.open()` returns `null`, throwing `TypeError` -> incrementing `track.window++` -> triggering `jwplayer().remove()` (*"Due to certain reasons (AdBlock/Sandbox)..."*).
+   - Do NOT monkey-patch `window.open` in JS (`isUseExtension` checks `window.open.toString()`). Instead, sanitize the fetched embed HTML before returning it from `shouldInterceptRequest`: rewrite `urls = []` and hide `#overlay` (`style="display:none"`). Also return HTTP `200` empty responses for blocked analytics/ads (`googlesyndication.com`) so `no-cors` ad checks do not raise errors.
