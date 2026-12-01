@@ -80,7 +80,7 @@ webView.settings.apply {
 - Manage **WakeLock (`FLAG_KEEP_SCREEN_ON`)**, **Audio Focus**, and **`AudioBecomingNoisyReceiver` (`ContextCompat.RECEIVER_NOT_EXPORTED`)** at the host `Activity` level (inside WebView fallback mode, call `evaluateJavascript` to pause the web player on becoming-noisy or audio-focus loss).
 
 ### 5. UI Control Honesty & Cache Hygiene
-- **Hide ExoPlayer-Only Controls When WebView Active**: Controls that rely on `ExoPlayer` APIs (e.g., `SoundBoost` `1.0x–2.4x`, playback speed selector, HLS track switcher, custom ExoPlayer scrub bar) MUST be hidden or adapted while WebView mode is active instead of showing dead controls. Keep native `Back`, `Source Switcher` (so users can switch back if primary source recovers), and `Screen Lock` / `Fullscreen` chrome working.
+- **Hide ExoPlayer-Only Controls When WebView Active**: Controls that strictly rely on `ExoPlayer` internals (e.g., `SoundBoost` `1.0x–2.4x`, `DefaultLoadControl` `BufferMode`, Media3-only HLS track switcher) MUST be hidden while WebView mode is active instead of showing dead controls. On Android TV, **Speed (`setPlaybackRate`)**, **Aspect Ratio (`.jw-stretch-*` / `video.style.objectFit`)**, **SeekBar / Watch-History Resume (`getPosition`/`getDuration`/`seek`)**, **Quality (`getQualityLevels`/`setCurrentQuality`)**, and **Subtitles (`getCaptionsList`/`setCurrentCaptions`)** SHOULD be bridged via Native D-Pad UI + `evaluateJavascript`. Always keep `Back`, `Source Switcher`, `Sleep Timer`, `Clear WebView Cache`, and Mobile `Screen Lock` / `Fullscreen` chrome working.
 - **Storage Cache Cap / Cleanup**: Because `sw.bundle.v3.js` stores video chunks in Service Worker Cache Storage (`maxPartCache = 60` on TV / `10` on mobile), clear WebView cache (`webView.clearCache(true)` or `WebStorage.getInstance().deleteAllData()` periodically / on user "Clear Cache" action in Settings) so low-storage TV boxes do not fill up `/data`.
 
 ---
@@ -94,11 +94,15 @@ webView.settings.apply {
 
 ### 📺 Android TV Box (Low-RAM 1–2 GB / 32-bit / D-Pad Remotes)
 - **Strict Memory Ceiling**: Never hold leanback background card bitmaps alongside an active WebView (`trimMemory` / Coil `allowRgb565(true)` + strict single-WebView lifecycle + immediate `destroyWebViewCleanly()` on Back).
-- **D-Pad Key Bridge**: Web players like JWPlayer target touch/mouse. Intercept remote keys in the TV player Activity/Fragment (`onKeyDown` / `dispatchKeyEvent`) and forward clean commands via `webView.evaluateJavascript(...)`:
-  - `KEYCODE_DPAD_CENTER` / `KEYCODE_MEDIA_PLAY_PAUSE` → toggle `jwplayer().getState()` (`play()` / `pause()`)
-  - `KEYCODE_DPAD_LEFT` / `KEYCODE_MEDIA_REWIND` → `jwplayer().seek(Math.max(0, jwplayer().getPosition() - 10))`
-  - `KEYCODE_DPAD_RIGHT` / `KEYCODE_MEDIA_FAST_FORWARD` → `jwplayer().seek(jwplayer().getPosition() + 10)`
-  - Keep a lightweight D-pad focusable native top bar (`เปลี่ยนแหล่งเล่น`, `ปิด`) above or toggled via `KEYCODE_DPAD_UP` / `KEYCODE_MENU` so the user is never trapped inside the web focus tree.
+- **D-Pad Key Bridge & Cursor-Free Native Option Dialogs**: Web players like JWPlayer target touch/mouse, so keep `webView.isFocusable = false` and NEVER rely on web spatial focus or slow virtual mouse cursors as the primary UX. Intercept remote keys in the TV `PlaybackActivity` (`dispatchKeyEvent`) and bridge clean commands + options via `webView.evaluateJavascript(...)` into `<iframe id="abyss_frame">`'s `jwplayer()` and `<video>`:
+  - `KEYCODE_DPAD_CENTER` / `KEYCODE_MEDIA_PLAY_PAUSE` → toggle `jwplayer().getState()` (`play(true)` / `pause(true)`, with fallback click on `.jw-display-icon-container`)
+  - `KEYCODE_DPAD_LEFT` / `KEYCODE_MEDIA_REWIND` & `KEYCODE_DPAD_RIGHT` / `KEYCODE_MEDIA_FAST_FORWARD` → unified Native Fast-Seek HUD + `jwplayer().seek(targetSeconds)` when duration is known (fallback `±10s`)
+  - `KEYCODE_DPAD_UP` / `KEYCODE_DPAD_DOWN` / `KEYCODE_MENU` → open D-pad focusable native overlay (`เปลี่ยนแหล่งเล่น`, `ความชัด`, `ซับไตเติ้ล`, `สปีด`, `สัดส่วนจอ`, `ตั้งเวลาปิด`, `ล้างแคชตัวเล่น`, และแถบ `SeekBar`) so the user is never trapped inside the web focus tree:
+    - **Quality Dialog**: query `getQualityLevels()` + `getCurrentQuality()`, apply via `setCurrentQuality(index)`
+    - **Subtitles Dialog**: query `getCaptionsList()` + `getCurrentCaptions()`, apply via `setCurrentCaptions(index)`
+    - **Playback Speed**: apply via `jwplayer().setPlaybackRate(speed)` and `video.playbackRate = speed`
+    - **Aspect Ratio**: map TV `ScreenRatio` (`FIT`, `FILL_16_9`, `ZOOM_CROP`, `FIXED_HEIGHT`) to `.jw-stretch-{uniform,exactfit,fill,none}` classes and `video.style.objectFit`
+    - **Timeline & Watch-History Resume**: poll `getPosition()`, `getDuration()`, `getState()` every 500 ms to drive the native `SeekBar`, sync saved preferences once ready, seek automatically to `savedPositionMs` once `duration > 0`, save progress every 5 s / on pause / on destroy, and trigger next-episode countdown near completion.
 - **Legacy WebView Guard**: Cheap/older Android TV boxes may ship outdated System WebView lacking ServiceWorker or AV1 support; wrap fallback initialization in error handling and surface a clear Thai fallback message if WebView fails to initialize.
 
 ---
