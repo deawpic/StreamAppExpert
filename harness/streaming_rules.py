@@ -26,6 +26,7 @@ Encapsulates real-world empirical streaming bug fixes, anti-patterns, and archit
 23. COMPOSE_DEPRECATED_FILLED_ICONS: Warns on deprecated Icons.Filled.{List, ArrowBack, ArrowForward, VolumeUp} instead of Icons.AutoMirrored.Filled.*.
 24. COMPOSE_NAV_DOUBLE_URI_DECODE: Warns when Navigation Compose arguments use Uri.decode() (double-decodes %e0%b8... slugs into raw UTF-8).
 25. OKHTTP_RAW_REFERER_HEADER: Warns if a Scraper sets dynamic Referer/Origin headers without ASCII percent-encoding normalization (toHttpUrlOrNull).
+26. SCRAPER_PRE_REDIRECT_REFERER: Warns if a Scraper passes pre-redirect basePostUrl/cleanMovieUrl as Referer when fetching player ticket iframes instead of postPage.finalUrl.
 """
 
 from __future__ import annotations
@@ -510,6 +511,22 @@ class StreamingRulesEngine:
                     recommendation="Normalize dynamic URLs with toHttpUrlOrNull()?.toString() before setting Request URL, Referer, or Origin headers.",
                 )
             )
+
+        # Rule 22: SCRAPER_PRE_REDIRECT_REFERER
+        if "scraper" in rel_lower and "extractPlayerTicketUrl(" in content:
+            for idx, line in enumerate(lines, 1):
+                if re.search(r"fetchPage\s*\(\s*ticketUrl\s*,\s*referer\s*=\s*(?:basePostUrl|cleanMovieUrl)\b", line):
+                    violations.append(
+                        StreamingRuleViolation(
+                            rule_id="SCRAPER_PRE_REDIRECT_REFERER",
+                            rule_name="Pre-Redirect Referer on Player Ticket Fetch",
+                            severity="WARNING",
+                            file_path=rel_path,
+                            line_number=idx,
+                            message="Passing pre-redirect basePostUrl/cleanMovieUrl as Referer fails when a stored History URL 301/302-redirects to a rotated domain.",
+                            recommendation="Use resolvedPage.finalUrl (sanitized to ASCII) as both the ticket base URL and Referer.",
+                        )
+                    )
 
         return violations
 

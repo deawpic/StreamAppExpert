@@ -34,7 +34,7 @@ You are an expert Code Reviewer and Anti-Hallucination Gatekeeper evaluating pul
 - Are User-Agent, Referer, and Origin headers correctly configured for gateway requests?
 - Does OkHttp auto-heal Referer headers when stream redirects across CDN domains?
 - **DoH Bootstrap Integrity**: Does `DohDnsResolver` configure `bootstrapDnsHosts` with raw IP literals (`1.1.1.1`/`1.0.0.1`, `8.8.8.8`/`8.8.4.4`) and share one DNS resolver across Scraper, Coil `ImageLoader`, and Media3 `OkHttpClient`?
-- **Dynamic Mirror Base URL**: Can `baseUrl` be overridden at runtime via preferences, and does updating it clear scraper caches immediately?
+- **Dynamic Mirror Base URL & Post-Redirect `finalUrl` Referer**: Can `baseUrl` be overridden at runtime via preferences, does updating it clear scraper caches immediately, and do ticket/embed fetches after `301/302` domain redirects pass `page.finalUrl` as `Referer` (with short ~4 min TTL on `streamCache`)?
 
 ### 4. ⚡ Performance & Memory
 - Are heavy regex patterns compiled once (`companion object`) rather than inside loops?

@@ -367,11 +367,29 @@ Qualify top-level `androidx.compose.animation.AnimatedVisibility(...)` explicitl
 
 ---
 
+### Bug 12: Watch History Resume Failing (`m3u8` Not Found) After Portal Domain Redirect (`301/302`)
+
+#### 🔴 Symptom
+Resuming an older Watch History / Continue Watching item failed with `"ไม่พบสตรีม m3u8"` while newly browsed movies from Home played normally.
+
+#### 🔍 Root Cause
+1. Stored Watch History entries retained canonical URLs from the previous domain (e.g. `https://www.037-hdd.com/...`), which `301` redirected to the rotated domain (`https://www.037-hddmovies.com/...`).
+2. `Zero37Scraper.resolveStream()` resolved the player `ticketUrl` onto `037-hddmovies.com/?streamhls_ticket=1...` but sent the **pre-redirect** `basePostUrl` (`037-hdd.com`) as `Referer`. The ticket endpoint rejected cross-domain referers with `<title>ไม่อนุญาต</title>` (no `sessionUrl`), returning `null`.
+3. `streamCache` lacked a TTL, keeping expired `hls_token` / `site_auth` responses in memory indefinitely.
+
+#### ✅ Golden Solution (How It Was Fixed)
+1. **Use `finalUrl` After Page Fetch:** Pass `resolvedPostPage.finalUrl` (sanitized to ASCII) when building `ticketUrl` and setting `Referer` for `fetchPage(ticketUrl, referer = effectivePostUrl)` in both `resolveStream()` and `getMovieDetail()`, plus `extractOrigin(page.finalUrl)` in `getHome()`.
+2. **Active Domain Host Fallback:** If `fetchPage(basePostUrl)` fails on a dead historical domain, retry by swapping the host to the active `baseUrl`.
+3. **Short `streamCache` TTL:** Store `Pair<Long, StreamResponse>` with a 4-minute TTL (`STREAM_CACHE_TTL_MS`).
+
+---
+
 ## 🛡️ Summary of Non-Negotiable Directives for Agents
 
 | Rule | Area | Requirement |
 |---|---|---|
 | **No Stale Presigned URLs** | Media3 / Storage | Store canonical `/video/$id` in History; always resolve fresh presigned tokens dynamically |
+| **Post-Redirect `finalUrl` Referer** | Scraper / History | Use `postPage.finalUrl` (never pre-redirect `basePostUrl`) as `Referer` for ticket/embed requests and bound `streamCache` TTL (~4 min) |
 | **Android 14+ Receiver Security** | Mobile OS | Use `ContextCompat.registerReceiver(..., RECEIVER_NOT_EXPORTED)` |
 | **Strict Landscape Lock** | Video Player | Use `SCREEN_ORIENTATION_SENSOR_LANDSCAPE` for full screen mode |
 | **Compose Key Deduplication** | Jetpack Compose | Apply `.distinctBy { it.id }` and compound keys `"${item.id}_$index"` |
