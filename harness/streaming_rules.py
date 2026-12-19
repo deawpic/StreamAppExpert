@@ -27,6 +27,10 @@ Encapsulates real-world empirical streaming bug fixes, anti-patterns, and archit
 24. COMPOSE_NAV_DOUBLE_URI_DECODE: Warns when Navigation Compose arguments use Uri.decode() (double-decodes %e0%b8... slugs into raw UTF-8).
 25. OKHTTP_RAW_REFERER_HEADER: Warns if a Scraper sets dynamic Referer/Origin headers without ASCII percent-encoding normalization (toHttpUrlOrNull).
 26. SCRAPER_PRE_REDIRECT_REFERER: Warns if a Scraper passes pre-redirect basePostUrl/cleanMovieUrl as Referer when fetching player ticket iframes instead of postPage.finalUrl.
+27. MASKED_TS_TRANSFER_STARTED_GUARD: Ensures MaskedTsDataSource guards notifyTransferEnd() with transferStarted (prevents DefaultBandwidthMeter IllegalStateException).
+28. MASKED_TS_DYNAMIC_IEND_SKIP: Ensures MaskedTsDataSource detects PNG IEND dynamically (covers 70-byte TikTok ImageX PNG and 252-byte legacy prefixes).
+29. COOKIE_JAR_HOST_SCOPING: Warns if a CookieJar.loadForRequest() does not scope cookies to the portal host (prevents leaking Cloudflare cookies to CDNs).
+30. WEBVIEW_NO_PAUSE_TIMERS: Flags process-global pauseTimers() calls which freeze sibling WebView instances.
 """
 
 from __future__ import annotations
@@ -525,6 +529,71 @@ class StreamingRulesEngine:
                             line_number=idx,
                             message="Passing pre-redirect basePostUrl/cleanMovieUrl as Referer fails when a stored History URL 301/302-redirects to a rotated domain.",
                             recommendation="Use resolvedPage.finalUrl (sanitized to ASCII) as both the ticket base URL and Referer.",
+                        )
+                    )
+
+        # Rule 27: MASKED_TS_TRANSFER_STARTED_GUARD
+        if ("maskedtsdatasource" in rel_lower or "class MaskedTsDataSource" in content) and (
+            "notifyTransferEnd" in content or "onTransferEnd" in content
+        ):
+            if "transferStarted" not in content:
+                violations.append(
+                    StreamingRuleViolation(
+                        rule_id="MASKED_TS_TRANSFER_STARTED_GUARD",
+                        rule_name="Unbalanced TransferListener onTransferEnd Risk",
+                        severity="ERROR",
+                        file_path=rel_path,
+                        line_number=None,
+                        message="MaskedTsDataSource invokes transfer end without a 'transferStarted' guard. Failed open() calls trigger DefaultBandwidthMeter.onTransferEnd() IllegalStateException.",
+                        recommendation="Track transferStarted=false; set true in notifyTransferStart() and check/reset in notifyTransferEnd().",
+                    )
+                )
+
+        # Rule 28: MASKED_TS_DYNAMIC_IEND_SKIP
+        if "maskedtsdatasource" in rel_lower or "class MaskedTsDataSource" in content:
+            has_iend = ("0x49" in content and "0x45" in content and "0x4E" in content and "0x44" in content) or "IEND" in content
+            if not has_iend:
+                violations.append(
+                    StreamingRuleViolation(
+                        rule_id="MASKED_TS_DYNAMIC_IEND_SKIP",
+                        rule_name="Fixed PNG Prefix Strip Without IEND Detection",
+                        severity="WARNING",
+                        file_path=rel_path,
+                        line_number=None,
+                        message="MaskedTsDataSource lacks dynamic PNG IEND + CRC32 (49 45 4E 44 AE 42 60 82) detection; 70-byte TikTok ImageX PNG prefixes will fail if a fixed 252-byte skip is used.",
+                        recommendation="Probe up to 512 bytes for PNG IEND+CRC32 followed by 0x47, fallback to 188-byte 0x47 stride scan, then 252-byte legacy offset.",
+                    )
+                )
+
+        # Rule 29: COOKIE_JAR_HOST_SCOPING
+        if "CookieJar" in content and "override fun loadForRequest" in content:
+            if "host" not in content.lower():
+                violations.append(
+                    StreamingRuleViolation(
+                        rule_id="COOKIE_JAR_HOST_SCOPING",
+                        rule_name="Unscoped CookieJar Leaks Portal Cookies to CDNs",
+                        severity="WARNING",
+                        file_path=rel_path,
+                        line_number=None,
+                        message="CookieJar.loadForRequest() does not check request host; Cloudflare/portal cookies may leak to external CDN domains (e.g. tiktokcdn.com).",
+                        recommendation="Filter loadForRequest(url) so portal cookies are only attached when url.host matches baseUrl host.",
+                    )
+                )
+
+        # Rule 30: WEBVIEW_NO_PAUSE_TIMERS
+        if "pauseTimers(" in content:
+            for idx, line in enumerate(lines, 1):
+                code_part = line.split("//", 1)[0].strip()
+                if "pauseTimers(" in code_part and not code_part.startswith("*"):
+                    violations.append(
+                        StreamingRuleViolation(
+                            rule_id="WEBVIEW_NO_PAUSE_TIMERS",
+                            rule_name="Process-Global WebView.pauseTimers() Freeze",
+                            severity="ERROR",
+                            file_path=rel_path,
+                            line_number=idx,
+                            message="Calling pauseTimers() pauses JavaScript timers globally across all WebView instances (freezes WebViewBridge and ChallengeActivity).",
+                            recommendation="Use per-instance webView.onPause() only and remove pauseTimers().",
                         )
                     )
 

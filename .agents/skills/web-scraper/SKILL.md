@@ -43,7 +43,11 @@ for (match in matches) {
 ## 🛡️ Anti-Bot & Network Header Best Practices
 
 1. **User-Agent & Client Hints**: Always supply authentic desktop Chrome or Android mobile User-Agent with matching `Sec-Ch-Ua` headers.
-2. **Persistent CookieJar**: Save cookies from initial homepage loads to ensure subsequent AJAX calls (`admin-ajax.php`) carry valid session tokens.
+2. **Host-Scoped Persistent CookieJar & Cloudflare Session**:
+   - Capture cookies from a desktop-UA `WebView` (`ChallengeActivity`) when behind Cloudflare Managed Challenge (`HTTP 403` / `Cf-Mitigated: challenge`), store them alongside the client public IP, and invalidate when expired or when the public IP changes.
+   - Guard concurrent startup checks with an `isChallengeActivityActive` flag to prevent duplicate challenge loops, and accept valid post-challenge cookie captures even when `cf_clearance` is not explicitly set.
+   - **Strict Host Scoping**: In `CookieJar.loadForRequest(url)`, ONLY attach portal cookies when `url.host` matches `baseUrl` host — NEVER leak portal cookies to external CDNs (e.g. `tiktokcdn.com`).
+   - **`WebViewBridge` TLS Fallback**: If OkHttp receives `HTTP 403` or `Cf-Mitigated: challenge` (JA3/JA4 TLS fingerprint mismatch), retry HTML/AJAX fetches through a shared hidden `WebViewBridge` that reuses the Chrome TLS stack and `CookieManager`.
 3. **Strict Referer & Origin (ASCII Header Guard)**: Gateway AJAX/ticket requests must always pass the portal base or post URL as `Referer`. ALWAYS normalize `url`, `Referer`, and `Origin` through `toHttpUrlOrNull()?.toString()` before calling OkHttp `.header(...)` — non-ASCII UTF-8 characters (e.g., decoded Thai URL slugs) throw `IllegalArgumentException` inside OkHttp header validation and fail stream resolution silently.
 4. **Anti-Block DoH DNS & Configurable Base URL**: Build scrapers on a shared DoH-enabled `OkHttpClient` (`1.1.1.1` / `8.8.8.8` with raw IP bootstrap) and expose `updateBaseUrl(newBaseUrl)` with cache eviction so users can switch mirror domains at runtime.
 5. **Independent Detail Verification**: Verify `getMovieDetail()` extracts `poster`, `title`, `categories`, and `rating` cleanly from live detail HTML (supporting modern theme selectors such as `<img class="small-poster">`, `<section class="panel details">`, `<p class="terms">` alongside legacy `filmaltiimg`/`og:image` fallbacks) so URL-only detail screens and Watch History never get `poster = null`.

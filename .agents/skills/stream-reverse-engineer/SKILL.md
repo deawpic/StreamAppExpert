@@ -12,29 +12,31 @@ You are an expert Reverse Engineer specializing in video streaming gateways, DRM
 
 ## 🚨 Deterministic Stream Resolution Pipelines
 
-### Pipeline A: Gateway AJAX / Tokenplay Resolution (Torbo007 / Miru Architecture)
+### Pipeline A: Gateway AJAX / Tokenplay Resolution (Miru / Dohd007 / Torbo007 Architecture)
 
-#### Step 1: Gateway AJAX / Player Fetch
-- Send POST to gateway AJAX endpoint:
-  * URL: `/wp-admin/admin-ajax.php`
-  * Body: `action=miru_custom_player&post_id={postId}`
+#### Step 1: Embed Extraction (`window.miru_ep_cache` First, AJAX Fallback)
+- **Fast Path (`miru_ep_cache`)**: On Miru/WordPress detail pages, parse `window.miru_ep_cache = {...};` JSON directly to map each episode `data-id` → embed URL (`dohd007.com` / `torbo007.com`) without extra round-trips.
+- **AJAX Fallback**: If absent in cache, POST to `/wp-admin/admin-ajax.php` (via `WebViewBridge.postForm` if OkHttp hits Cloudflare `403`):
+  * Body: `action=miru_custom_player&id={dataId}` (or `post_id={postId}` depending on portal version)
   * Headers: `X-Requested-With: XMLHttpRequest`
-- Extract iframe source URL containing MD5 embed hash:
-  `https://torbo007.com/embed/{md5}`
+- Extract iframe source URL containing the 32-hex MD5 embed hash:
+  `https://{embedHost}/embed/{md5}`
 
-#### Step 2: Stream Token Negotiation (`tokenplay`)
-- Step 2A: Validate session:
-  * `GET https://torbo007.com/api/v2/stream/{md5}?parent={parentDomain}&_={timestamp}`
-- Step 2B: Exchange MD5 for stream token:
-  * `POST https://torbo007.com/api/tokenplay`
+#### Step 2: Stream Token Negotiation (`stream_id` vs `tokenplay`)
+- **Variant A — `dohd007`-style (`stream_id` direct)**:
+  * `GET {origin}/api/v2/stream/{md5}?parent={parentDomain}&_={timestamp}`
+  * If JSON contains `stream_id`, build: `{origin}/api/stream/{stream_id}/index.m3u8`
+- **Variant B — `torbo007`-style (`/api/v2/stream/` omits `stream_id`)**:
+  * `POST {origin}/api/tokenplay`
   * Headers:
-    - `Origin: https://torbo007.com`
-    - `Referer: https://torbo007.com/embed/{md5}`
+    - `Origin: {origin}`
+    - `Referer: {embedUrl}`
     - `X-Requested-With: XMLHttpRequest`
-    - `Content-Type: application/json`
+    - `Content-Type: application/json; charset=utf-8`
   * Body: `{"md5": "{md5}", "parent": "{parentDomain}"}`
-- Step 2C: Assemble final direct `.m3u8` playlist:
-  `https://torbo007.com/api/stream/{stream_id}/index.m3u8?token={token}&expires={expires}&parent={parentDomain}&sid={session_id}`
+  * Read `stream_id`, `token`, `expires`, and `session_id` (fallback to `sid`), then assemble:
+    `{origin}/api/stream/{stream_id}/index.m3u8?token={token}&expires={expires}&parent={parentDomain}&sid={session_id}`
+- **Headers & Fallback**: Pass `Referer: {embedUrl}` and `Origin: {origin}` to ExoPlayer. If resolution fails, fall back to `WebViewFallbackActivity` (with a `Switch to ExoPlayer` button that tears down WebView first, resets `preferredSourceId = "direct_hls"`, and passes `currentPositionMs`).
 
 ---
 

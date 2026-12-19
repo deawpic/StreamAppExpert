@@ -17,17 +17,17 @@ You are a Senior Media Streaming & Player Engineer specializing in Android Media
 - **Root Cause**: Many video CDNs (e.g., TikTok CDN ImageX) serve H.264 streams formatted with NAL Type 9 AUD (Access Unit Delimiter) before every frame. When `DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS` is passed to `DefaultHlsExtractorFactory`, `H264Reader` fails slice parsing and **drops all 232 non-IDR P/B frames per segment**, delivering only the first IDR frame to MediaCodec.
 - **Strict Solution**: ALWAYS use default `DefaultHlsExtractorFactory()` with flags = 0.
 
-### 2. Disguised CDN Image Streams (252-Byte PNG Dummy Prefix)
-- **Binary Layout**: Streaming providers disguise MPEG-TS video chunks as images (e.g. `.image`, `.png`, `.jpg`) to exploit CDN aggressive image caching (`max-age=31536000`).
-- **Structure**:
-  * Bytes `0 - 251` (252 bytes): Dummy 1x1 PNG header (`89 50 4E 47 0D 0A 1A 0A ...`).
-  * Byte `252` onwards: Pure MPEG-TS stream starting with Sync Byte `0x47` and PAT Header `47 40 00 10` (PID 0), repeating in 188-byte packet strides.
-- **Solution**: Implement `MaskedTsDataSource` wrapping `DefaultHttpDataSource`:
-  ```kotlin
-  if (bytesRead >= 252 && isPngHeader(buffer)) {
-      // Discard the 252 dummy bytes and expose only byte 252 onwards to TsExtractor
-  }
-  ```
+### 2. Disguised CDN Image Streams (Dynamic PNG Prefix Unmasking & Dead-Segment Skip)
+- **Binary Layout**: Streaming providers disguise MPEG-TS video chunks as images (e.g. `.image`, `.png`, `.jpg`, `.webp`) to exploit CDN aggressive image caching (`max-age=31536000`).
+- **Real-World Prefix Sizes**:
+  * **TikTok ImageX (`tiktokcdn.com`)**: **70-byte** PNG header ending in `IEND` + CRC32 (`49 45 4E 44 AE 42 60 82`), immediately followed by MPEG-TS sync `0x47`.
+  * **Legacy masked streams**: **252-byte** dummy PNG prefix before `0x47`.
+  * **Zero-prefix disguised `.png`**: `0x47` starts at byte `0` (must NOT strip anything).
+- **Required `MaskedTsDataSource` Rules**:
+  1. **Dynamic Probe (512 bytes)**: Scan for `IEND` + `AE 42 60 82` followed by `0x47`; fall back to 188-byte `0x47` stride scan; fall back to `minOf(length, 252)`.
+  2. **`transferStarted` Guard**: Track `transferStarted = false`; set `true` inside `notifyTransferStart()` and check/reset inside `notifyTransferEnd()`. Calling `onTransferEnd()` after `open()` throws before `onTransferStart()` crashes with `DefaultBandwidthMeter.onTransferEnd() IllegalStateException`.
+  3. **Skip Dead/Empty Masked Segments (`404`/`410` & 70-byte PNG-only)**: CDNs occasionally purge early intro segments (`SEG0`/`SEG4` → `HTTP 404`, `SEG1–SEG3` → 70-byte PNG with 0 TS bytes) while `SEG5+` contains valid video. For disguised segments (`isLikelyMaskedUri(uri)`, **never** `.m3u8` playlists or `enc.key`), return `0L` (immediate `C.RESULT_END_OF_INPUT`) on `HTTP 404`/`410` and PNG-only responses so ExoPlayer skips dead chunks like `hls.js`/`jwplayer`.
+  4. **Never Mutate `getUri()`**: Return `currentDataSpec?.uri` intact; append `.ts` only to `effectiveUri` inside `HlsExtractorFactory.createExtractor(...)`.
 
 ### 3. The `Cache-Control: no-cache` Seeking Trap
 - **Never add `no-cache` to media segment responses!**
